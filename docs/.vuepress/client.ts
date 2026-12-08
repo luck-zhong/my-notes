@@ -1,9 +1,11 @@
 import { defineClientConfig } from 'vuepress/client';
+import CrossbarSimulator from './components/CrossbarSimulator.vue';
 import KnowledgeOverview from './components/KnowledgeOverview.vue';
 
 export default defineClientConfig({
   enhance({ app, router }) {
     app.component('KnowledgeOverview', KnowledgeOverview);
+    app.component('CrossbarSimulator', CrossbarSimulator);
     // Vue Router calculates its own scroll position; CSS scroll-margin alone
     // does not offset those jumps beneath the fixed Hope navbar.
     router.options.scrollBehavior = (to, _from, savedPosition) => {
