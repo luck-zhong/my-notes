@@ -9,6 +9,14 @@ Crossbar（交叉开关矩阵）用于配置 DSP 内部的数据转发关系。�
 
 Crossbar 改变的是 DSP 内部的数据路径，而不是 PCB 走线。硬件设计为了减少高速差分线交叉、过孔以及改善信号完整性，可能交换物理 Lane 的连接顺序，固件需要按照产品定义进行补偿。
 
+![正常映射与交叉映射](./assets/crossbar-principle.svg)
+
+图 1：不同颜色代表不同输入 Lane；Crossbar 在 DSP 内部改变数据转发目标。
+
+![Egress 与 Ingress 信号流向](./assets/crossbar-directions.svg)
+
+图 2：两条方向独立的高速数据链路。
+
 ```text
 Egress（电口 → 光口）
 Host TX → HRx → Crossbar → LTx → Driver/PIC → Fiber
@@ -35,6 +43,10 @@ TX3 ------> HRx3 ----------> LTx2 ------> Fiber 3
 TX4 ------> HRx1 ----------> LTx3 ------> Fiber 4
                  Crossbar
 ```
+
+![金手指、DSP 与光纤的完整 Lane Mapping](./assets/crossbar-routing.svg)
+
+图 3：同色连线表示同一条逻辑数据路径。
 
 左侧和右侧是实际硬件连接，中间是需要配置的内部数据路径。注意金手指示例从 1 编号，而 DSP 从 0 编号。
 
@@ -81,6 +93,16 @@ crossbar[host[i]] = line[i];
 
 如果采用 8:4 或 4:8 Gearbox 模式，需要额外考虑复用、解复用、FEC 和 Lane Group，不能直接套用一对一排列算法。
 
+## Crossbar 交互模拟器
+
+修改金手指到 HRx、光纤到 LTx 的映射，观察内部连线及 C 配置的变化。模拟器仅适用于一对一 4:4 映射，不代表特定 DSP 的路由能力。
+
+<!-- markdownlint-disable MD033 -->
+
+<CrossbarSimulator />
+
+<!-- markdownlint-enable MD033 -->
+
 ## 工程调试与验证
 
 ### 确认四组物理通道
@@ -100,6 +122,10 @@ BERT TX4 (OFF)           DSP HRx3
 
 预期：HRx2 的 PRBS Checker 锁定且 BER 正常。
 ```
+
+![BERT 单通道 PRBS 验证示意图](./assets/crossbar-prbs.svg)
+
+图 4：仅发送 TX1，检查 HRx2 是否正确锁定。
 
 测试前确认 PRBS Generator / Checker 相对于 Crossbar 的位置、速率、调制格式和码型，避免把已经重映射的逻辑编号误认为物理编号。必要时逐 Lane 注入误码来验证端到端对应关系。
 
