@@ -78,53 +78,96 @@ crossbar[host[i]] = line[i];
 
 ## 实际原理图识读案例：8 Lane DSP
 
-以下为一份 8 Lane 板级原理图的 DSP 引脚连接实例，来源为原始 PDF 第 14 页 DSP 高速接口。为避免公开内部图纸，仅保留通用网络和引脚命名。这里记录的是 PCB 网络到 DSP 引脚的连接，不等于已经确认光纤装配顺序或 SDK 配置。
+### 先区分 Lane Swap 和 Polarity Swap
 
-![实际原理图中的八通道物理连接](./assets/crossbar-schematic-mapping.svg)
+Lane Swap 判断的是整组差分信号接到了哪个物理通道；Polarity Swap 判断的是同一组差分信号的 P/N 是否反接。两者独立，可以同时存在。
 
-### 从网络名称追踪引脚
+![正常连接、Lane Swap 与 Polarity Swap 对比](./assets/crossbar-swap-comparison.svg)
 
-1. 从金手指 TX/RX 引脚查找 HRX/HTX 网络，跨页追踪同名网络及串联 AC 耦合电容两侧的网络名称。
-2. 在 DSP 引脚表读取 CLn_IP/IN（Host Rx）及 CLn_OP/ON（Host Tx）。不要只看网络名称中的数字或 P/N 后缀，必须沿实际连线读取芯片 Pin Name。
-3. 在光侧追踪 LNn_OP/ON 到 LTX 网络，再追踪 PIC RF 通道；从 PD 网络追踪 LNn_TIA 输入。
-4. 结合光学装配图确认 Fiber 编号及产品逻辑目标，再生成内部 Crossbar。原理图未确认的光纤顺序不得默认等于 PCB 网络顺序。
+图中 PCB 从 1 编号，DSP 从 0 编号，因此 PCB Lane 1 接 DSP Lane 0 是正常顺序。这里的正常顺序以产品目标为同序映射为前提。
 
-| PCB 网络编号 | HRX P/N 对应 | HTX P/N 对应 | LTX P/N 对应 | PD 输入 |
-| --- | --- | --- | --- | --- |
-| 1 | CL0_IN / IP | CL0_ON / OP | LN0_OP / ON | LN0_TIA |
-| 2 | CL1_IN / IP | CL1_ON / OP | LN1_OP / ON | LN1_TIA |
-| 3 | CL2_IN / IP | CL2_ON / OP | LN2_OP / ON | LN2_TIA |
-| 4 | CL3_IN / IP | CL3_ON / OP | LN3_OP / ON | LN3_TIA |
-| 5 | CL4_IN / IP | CL4_ON / OP | LN4_OP / ON | LN4_TIA |
-| 6 | CL5_IN / IP | CL5_ON / OP | LN5_OP / ON | LN5_TIA |
-| 7 | CL6_IN / IP | CL6_ON / OP | LN6_OP / ON | LN6_TIA |
-| 8 | CL7_IN / IP | CL7_ON / OP | LN7_OP / ON | LN7_TIA |
+| 判断对象 | 正常连接 | Swap |
+| --- | --- | --- |
+| Lane 编号 | PCB Lane 1 接 DSP Lane 0 | PCB Lane 1 接 DSP Lane 1 |
+| 差分极性 | P 接 P，N 接 N | P 接 N，N 接 P |
 
-例如 HRX2_P 经耦合电容后变为 D_HRX2_N，连接 CL1_IN；HRX2_N 经电容后连接 CL1_IP。因此 PCB Lane 2 对应物理 Lane 1，且 P/N 反接。其余七条 HRx 及八条 HTx 同样反接。LTx 八条均为 P 对 OP、N 对 ON；PD 到 TIA 为单端输入，不适用差分 P/N 判断。
+### 实际识读：以 HRX2 为例
 
-### 从物理连接生成配置
+以下连接来自板级原理图 DSP 高速接口页。先沿金手指网络及 AC 耦合电容追踪到 DSP 引脚，不要根据中间网络名称猜测连接关系。
 
-以 PCB 网络编号作为临时逻辑索引（从 0 开始），四组物理 Lane 数组均为 0～7。若产品定义确认同编号 Host 与 Media 网络应互通、且 DSP 为一对一 8:8 模式，则 Egress 和 Ingress 的 Crossbar 均为 identity mapping。若光纤装配顺序不同，必须重新计算。
+![HRX2 差分信号实际连接](./assets/crossbar-hrx2-trace.svg)
 
-```c
-/* Board-level mapping, not a vendor SDK call. */
-static const uint8_t pcb_to_dsp[8] = {
-    0, 1, 2, 3, 4, 5, 6, 7
-};
+第一步只看通道编号：HRX2 的两根线均接 CL1。PCB 从 1 编号、DSP 从 0 编号，因此没有 Lane Swap。
 
-/* Bit n = 1 means physical differential pair is swapped.
- * This is a local representation, not a vendor register value.
- */
-static const uint8_t hrx_pn_swap = 0xFF;
-static const uint8_t htx_pn_swap = 0xFF;
-static const uint8_t ltx_pn_swap = 0x00;
-```
+第二步只看极性：HRX2_P 经电容接 D_HRX2_N，最终接 CL1_IN；HRX2_N 经电容接 D_HRX2_P，最终接 CL1_IP。因此存在 Polarity Swap。
 
-对于一对一模式，设 h_rx、h_tx、l_rx、l_tx 分别为同一目标数据路径的物理编号。Destination-indexed API 使用 egress[l_tx] = h_rx 和 ingress[h_tx] = l_rx；Source-indexed API 则使用 egress[h_rx] = l_tx 和 ingress[l_rx] = h_tx。必须先核对 SDK 的索引、极性控制语义和分组限制，不能直接将上述本地掩码写入 DSP。
+AC 耦合电容不会因为网络名称变化而反转信号。判断依据是实际起点与终点的 P/N 连接。HTx 和 LTx 则沿 DSP 输出 OP/ON 到外部网络追踪，判断原则相同。
 
-### 配置前后的核对
+### HRx：Host TX 到 DSP 输入
 
-逐 Lane 核对网络、物理引脚、P/N、光纤及逻辑编号；再检查 SDK 的 Source/Destination 定义、Application 分组及 PRBS 测试点位置。使用单 Lane PRBS 和端到端测试确认映射，并检查 CMIS TxDisable、LOS、FFE 等控制及监控是否落到预期通道。本例未提供 SDK 或实测结果，不能宣称已验证最终配置。
+| PCB 网络 | DSP Lane | P 接入 | N 接入 | Lane Swap | Polarity Swap |
+| --- | --- | --- | --- | --- | --- |
+| HRX1 | CL0 | IN | IP | 否 | 是 |
+| HRX2 | CL1 | IN | IP | 否 | 是 |
+| HRX3 | CL2 | IN | IP | 否 | 是 |
+| HRX4 | CL3 | IN | IP | 否 | 是 |
+| HRX5 | CL4 | IN | IP | 否 | 是 |
+| HRX6 | CL5 | IN | IP | 否 | 是 |
+| HRX7 | CL6 | IN | IP | 否 | 是 |
+| HRX8 | CL7 | IN | IP | 否 | 是 |
+
+### HTx：DSP 输出到 Host RX
+
+| PCB 网络 | DSP Lane | P 接自 | N 接自 | Lane Swap | Polarity Swap |
+| --- | --- | --- | --- | --- | --- |
+| HTX1 | CL0 | ON | OP | 否 | 是 |
+| HTX2 | CL1 | ON | OP | 否 | 是 |
+| HTX3 | CL2 | ON | OP | 否 | 是 |
+| HTX4 | CL3 | ON | OP | 否 | 是 |
+| HTX5 | CL4 | ON | OP | 否 | 是 |
+| HTX6 | CL5 | ON | OP | 否 | 是 |
+| HTX7 | CL6 | ON | OP | 否 | 是 |
+| HTX8 | CL7 | ON | OP | 否 | 是 |
+
+### LTx：DSP 输出到光发送侧
+
+| PCB 网络 | DSP Lane | P 接自 | N 接自 | Lane Swap | Polarity Swap |
+| --- | --- | --- | --- | --- | --- |
+| LTX1 | LN0 | OP | ON | 否 | 否 |
+| LTX2 | LN1 | OP | ON | 否 | 否 |
+| LTX3 | LN2 | OP | ON | 否 | 否 |
+| LTX4 | LN3 | OP | ON | 否 | 否 |
+| LTX5 | LN4 | OP | ON | 否 | 否 |
+| LTX6 | LN5 | OP | ON | 否 | 否 |
+| LTX7 | LN6 | OP | ON | 否 | 否 |
+| LTX8 | LN7 | OP | ON | 否 | 否 |
+
+### LRx：光接收侧到 DSP TIA 输入
+
+| PCB 网络 | DSP 输入 | Lane Swap |
+| --- | --- | --- |
+| PD1 | LN0_TIA | 否 |
+| PD2 | LN1_TIA | 否 |
+| PD3 | LN2_TIA | 否 |
+| PD4 | LN3_TIA | 否 |
+| PD5 | LN4_TIA | 否 |
+| PD6 | LN5_TIA | 否 |
+| PD7 | LN6_TIA | 否 |
+| PD8 | LN7_TIA | 否 |
+
+LRx 为单端 PD/TIA 输入，不适用差分 P/N Swap 判断。上述 Lane Swap 列仅针对 PCB 网络与 DSP 引脚的同序关系，不代表已确认光纤装配顺序。
+
+![八通道 PCB 网络与 DSP 物理编号总览](./assets/crossbar-schematic-mapping.svg)
+
+### 最后才转换为固件配置
+
+四组 PCB 到 DSP 的物理编号均为 0～7。只有在产品要求同编号 Host/Media 网络互通、光纤顺序确认且 DSP 工作在一对一 8:8 模式时，才能推导 Egress 和 Ingress 均为 identity Crossbar。
+
+极性补偿单独处理：HRx 和 HTx 的八条差分 Lane 均反接，LTx 均未反接。具体是否需要显式设置、参数取值及物理或逻辑索引语义，以 DSP SDK 为准；不能把硬件反接直接等同于某个寄存器值。
+
+对于一对一模式，设 h_rx、h_tx、l_rx、l_tx 为同一目标数据路径的物理编号。Destination-indexed API 使用 egress[l_tx] = h_rx 和 ingress[h_tx] = l_rx；Source-indexed API 使用 egress[h_rx] = l_tx 和 ingress[l_rx] = h_tx。
+
+配置前核对光纤装配图、Application、SDK 路由限制；配置后逐 Lane PRBS 验证，并检查 CMIS 控制和监控是否落在预期通道。本例仅确认原理图连接，未验证最终 SDK 配置。
 
 ## Crossbar 交互模拟器
 
