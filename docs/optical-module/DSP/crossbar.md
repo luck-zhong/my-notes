@@ -3,7 +3,7 @@ title: DSP Crossbar 与 Lane Mapping 配置
 permalink: /optical-module/DSP/crossbar.html
 ---
 
-Crossbar（交叉开关矩阵）用于配置 DSP 内部的数据转发关系。本文记录如何根据 PCB 物理走线、产品逻辑通道定义和 DSP API 推导映射，并通过误码仪验证。以下以 4:4 Retimer 为例，所有通道编号及配置值均为教学示例。
+Crossbar（交叉开关矩阵）用于配置 DSP 内部的数据转发关系。本文记录如何根据 PCB 物理走线、产品逻辑通道定义和 DSP API 推导映射，并通过误码仪验证。通用推导以 4:4 Retimer 为教学示例，另附实际 8 Lane 原理图连接案例。
 
 ## 核心概念
 
@@ -17,14 +17,6 @@ Crossbar 改变的是 DSP 内部的数据路径，而不是 PCB 走线。硬件�
 
 图 2：两条方向独立的高速数据链路。
 
-```text
-Egress（电口 → 光口）
-Host TX → HRx → Crossbar → LTx → Driver/PIC → Fiber
-
-Ingress（光口 → 电口）
-Fiber → PD/TIA → LRx → Crossbar → HTx → Host RX
-```
-
 HRx、HTx 分别是 Host-side Receiver、Transmitter；LRx、LTx 分别是 Line-side Receiver、Transmitter。DSP 的四组接口本身都是电信号接口，光电转换由外部光电器件完成。
 
 Egress 和 Ingress 的物理布线可能不同，必须分别计算映射，不能默认两者相同或互为逆映射。
@@ -34,15 +26,6 @@ Egress 和 Ingress 的物理布线可能不同，必须分别计算映射，不�
 ### 确认物理连接与逻辑目标
 
 假设产品要求金手指 TX1 对应 Fiber 1，以此类推。根据金手指、DSP 引脚定义、Driver、PIC 和光纤装配图得到以下连接。
-
-```text
-金手指       DSP 输入         DSP 输出       光纤
-TX1 ------> HRx2 ----------> LTx0 ------> Fiber 1
-TX2 ------> HRx0 ----------> LTx1 ------> Fiber 2
-TX3 ------> HRx3 ----------> LTx2 ------> Fiber 3
-TX4 ------> HRx1 ----------> LTx3 ------> Fiber 4
-                 Crossbar
-```
 
 ![金手指、DSP 与光纤的完整 Lane Mapping](./assets/crossbar-routing.svg)
 
@@ -93,6 +76,56 @@ crossbar[host[i]] = line[i];
 
 如果采用 8:4 或 4:8 Gearbox 模式，需要额外考虑复用、解复用、FEC 和 Lane Group，不能直接套用一对一排列算法。
 
+## 实际原理图识读案例：8 Lane DSP
+
+以下为一份 8 Lane 板级原理图的 DSP 引脚连接实例，来源为原始 PDF 第 14 页 DSP 高速接口。为避免公开内部图纸，仅保留通用网络和引脚命名。这里记录的是 PCB 网络到 DSP 引脚的连接，不等于已经确认光纤装配顺序或 SDK 配置。
+
+![实际原理图中的八通道物理连接](./assets/crossbar-schematic-mapping.svg)
+
+### 从网络名称追踪引脚
+
+1. 从金手指 TX/RX 引脚查找 HRX/HTX 网络，跨页追踪同名网络及串联 AC 耦合电容两侧的网络名称。
+2. 在 DSP 引脚表读取 CLn_IP/IN（Host Rx）及 CLn_OP/ON（Host Tx）。不要只看网络名称中的数字或 P/N 后缀，必须沿实际连线读取芯片 Pin Name。
+3. 在光侧追踪 LNn_OP/ON 到 LTX 网络，再追踪 PIC RF 通道；从 PD 网络追踪 LNn_TIA 输入。
+4. 结合光学装配图确认 Fiber 编号及产品逻辑目标，再生成内部 Crossbar。原理图未确认的光纤顺序不得默认等于 PCB 网络顺序。
+
+| PCB 网络编号 | HRX P/N 对应 | HTX P/N 对应 | LTX P/N 对应 | PD 输入 |
+| --- | --- | --- | --- | --- |
+| 1 | CL0_IN / IP | CL0_ON / OP | LN0_OP / ON | LN0_TIA |
+| 2 | CL1_IN / IP | CL1_ON / OP | LN1_OP / ON | LN1_TIA |
+| 3 | CL2_IN / IP | CL2_ON / OP | LN2_OP / ON | LN2_TIA |
+| 4 | CL3_IN / IP | CL3_ON / OP | LN3_OP / ON | LN3_TIA |
+| 5 | CL4_IN / IP | CL4_ON / OP | LN4_OP / ON | LN4_TIA |
+| 6 | CL5_IN / IP | CL5_ON / OP | LN5_OP / ON | LN5_TIA |
+| 7 | CL6_IN / IP | CL6_ON / OP | LN6_OP / ON | LN6_TIA |
+| 8 | CL7_IN / IP | CL7_ON / OP | LN7_OP / ON | LN7_TIA |
+
+例如 HRX2_P 经耦合电容后变为 D_HRX2_N，连接 CL1_IN；HRX2_N 经电容后连接 CL1_IP。因此 PCB Lane 2 对应物理 Lane 1，且 P/N 反接。其余七条 HRx 及八条 HTx 同样反接。LTx 八条均为 P 对 OP、N 对 ON；PD 到 TIA 为单端输入，不适用差分 P/N 判断。
+
+### 从物理连接生成配置
+
+以 PCB 网络编号作为临时逻辑索引（从 0 开始），四组物理 Lane 数组均为 0～7。若产品定义确认同编号 Host 与 Media 网络应互通、且 DSP 为一对一 8:8 模式，则 Egress 和 Ingress 的 Crossbar 均为 identity mapping。若光纤装配顺序不同，必须重新计算。
+
+```c
+/* Board-level mapping, not a vendor SDK call. */
+static const uint8_t pcb_to_dsp[8] = {
+    0, 1, 2, 3, 4, 5, 6, 7
+};
+
+/* Bit n = 1 means physical differential pair is swapped.
+ * This is a local representation, not a vendor register value.
+ */
+static const uint8_t hrx_pn_swap = 0xFF;
+static const uint8_t htx_pn_swap = 0xFF;
+static const uint8_t ltx_pn_swap = 0x00;
+```
+
+对于一对一模式，设 h_rx、h_tx、l_rx、l_tx 分别为同一目标数据路径的物理编号。Destination-indexed API 使用 egress[l_tx] = h_rx 和 ingress[h_tx] = l_rx；Source-indexed API 则使用 egress[h_rx] = l_tx 和 ingress[l_rx] = h_tx。必须先核对 SDK 的索引、极性控制语义和分组限制，不能直接将上述本地掩码写入 DSP。
+
+### 配置前后的核对
+
+逐 Lane 核对网络、物理引脚、P/N、光纤及逻辑编号；再检查 SDK 的 Source/Destination 定义、Application 分组及 PRBS 测试点位置。使用单 Lane PRBS 和端到端测试确认映射，并检查 CMIS TxDisable、LOS、FFE 等控制及监控是否落到预期通道。本例未提供 SDK 或实测结果，不能宣称已验证最终配置。
+
 ## Crossbar 交互模拟器
 
 修改金手指到 HRx、光纤到 LTx 的映射，观察内部连线及 C 配置的变化。模拟器仅适用于一对一 4:4 映射，不代表特定 DSP 的路由能力。
@@ -113,15 +146,6 @@ crossbar[host[i]] = line[i];
 2. LTx：仅开启一个物理 LTx 的 PRBS Generator，使用光口误码仪确认实际输出的光纤通道。
 3. LRx：逐根接入匹配速率及调制格式的光 PRBS 信号，检查 DSP 对应 LRx。
 4. HTx：逐个启用物理 HTx 的 PRBS Generator，在电口误码仪上确认接收通道。
-
-```text
-BERT TX1 (PRBS31) ──────> DSP HRx2
-BERT TX2 (OFF)           DSP HRx0
-BERT TX3 (OFF)           DSP HRx1
-BERT TX4 (OFF)           DSP HRx3
-
-预期：HRx2 的 PRBS Checker 锁定且 BER 正常。
-```
 
 ![BERT 单通道 PRBS 验证示意图](./assets/crossbar-prbs.svg)
 
@@ -164,16 +188,6 @@ static const dsp_lane_mapping_t dsp_lane_mapping = {
     .lrx = {0, 1, 2, 3, 4, 5, 6, 7},
     .ltx = {0, 1, 2, 3, 4, 5, 6, 7}
 };
-```
-
-```text
-CMIS / Data Path（逻辑 Lane）
-             |
-        DSP Adapter
-             |
-     Board Lane Mapping
-             |
-      DSP SDK / Driver（物理 Lane）
 ```
 
 DSP Adapter 根据当前 Application、Data Path 和板级映射生成 Crossbar 配置，并检查编号范围、重复映射和硬件支持的路由限制。监控及控制 API 同样应在适当的边界完成逻辑编号与物理编号转换。
