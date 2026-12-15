@@ -1,4 +1,4 @@
-<script setup>
+<script setup lang="ts">
 import { computed, ref } from 'vue';
 const mode = ref('internal');
 const clock = ref(20);
@@ -13,14 +13,15 @@ const internalMin = ref(3);
 const sample = ref(71.5);
 const conv = ref(12.5);
 const slots = ref('1.5, 7.5, 13.5, 28.5, 41.5, 55.5, 71.5, 239.5');
-const positive = x => typeof x === 'number' && Number.isFinite(x) && x > 0;
-const nonnegative = x => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+const positive = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0;
+const nonnegative = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
 const result = computed(() => {
   const parts = slots.value.split(/[,，]/).map(x => x.trim());
   const choices = [...new Set(parts.map(Number))].sort((a,b) => a-b);
   if (!parts.every(x => x !== '') || !choices.every(positive) || !positive(clock.value) ||
       !positive(sample.value) || !nonnegative(conv.value)) return null;
-  let min, resistance, tau, error;
+  let min: number;
+  let resistance = 0, tau = 0, error = 0;
   if (mode.value === 'internal') {
     if (!positive(internalMin.value)) return null;
     min = internalMin.value;
@@ -48,7 +49,7 @@ const result = computed(() => {
     recommended: choices.find(x => x >= required), supported: choices.includes(sample.value),
     meets: actual >= min};
 });
-const fmt = (v,d=3) => v.toFixed(d);
+const fmt = (v: number,d=3) => v.toFixed(d);
 </script>
 
 <template>
@@ -79,7 +80,7 @@ const fmt = (v,d=3) => v.toFixed(d);
       <div class="metrics">
         <div><small>最小采样时间</small><strong>{{ fmt(result.min) }} μs</strong></div>
         <div><small>最小采样周期</small><strong>{{ fmt(result.required) }} cycles</strong></div>
-        <div><small>最小可选档位</small><strong>{{ result.recommended ?? '无可用档位' }}</strong><button v-if="result.recommended !== undefined" type="button" @click="sample=result.recommended">应用推荐档位</button></div>
+        <div><small>最小可选档位</small><strong>{{ result.recommended ?? '无可用档位' }}</strong><button v-if="result.recommended !== undefined" type="button" @click="sample=result.recommended ?? sample">应用推荐档位</button></div>
         <div><small>当前配置</small><strong :class="result.meets && result.supported ? 'ok' : 'bad'">{{ !result.supported ? '不在可用档位中' : result.meets ? '满足要求' : '采样时间不足' }}</strong></div>
       </div>
       <p v-if="result.recommended === undefined" class="bad">需要降低 ADC 时钟、增加可用采样周期，或改善外部驱动电路。</p>
